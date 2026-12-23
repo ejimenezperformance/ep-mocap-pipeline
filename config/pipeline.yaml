@@ -57,7 +57,8 @@ qa:
     default: 15
     hand: 45
     ball: 60
-  pelvis_rigid_cv_pct: 5            # CV of inter-ASIS / ASIS-PSIS distances; above = label swap/mislabel
+  pelvis_rigid_cv_pct: 5            # smooth CV above this = soft-tissue movement (WARN)
+  pelvis_jump_pct: 15               # frame-to-frame distance jump above this = label swap (FAIL)
   min_frames: 100
 
 signal:
@@ -69,7 +70,11 @@ signal:
 events:
   foot_contact_height_m: 0.06       # lead heel or toe within this of its standing height
   foot_contact_speed_m_s: 0.5
-  release_offset_ms: null           # learned on Ozkaya S1, applied out of sample (S2, Driveline)
+  foot_off_rise_m: 0.02             # rear foot leaves the ground: height above standing
+  # release = peak throwing-hand speed + offset. The offset is learned on Ozkaya S1 and
+  # tested on S2. It is NOT transferred to Driveline (pitchers, different population);
+  # there release = peak hand speed, an unvalidated proxy.
+  release_offset_by_source: {driveline: 0}
 
 storage:
   parquet_dir: data/processed

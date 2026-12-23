@@ -4,9 +4,11 @@ Checks (thresholds in config/pipeline.yaml):
 - required canonical markers present
 - % missing frames and longest gap (ms) per marker, inside the analysis window
 - spikes: frame-to-frame speed above a physiological limit (hand and ball get higher limits)
-- rigid-body check: pelvis inter-marker distances should be constant; a high CV flags
-  label swaps or mislabeled markers
-- unlabeled trajectories left in the file (labeling quality of the vendor export)
+- rigid-body check on the pelvis markers, two different failure modes:
+  * a sudden frame-to-frame jump in an inter-marker distance = label swap (FAIL)
+  * a high but smooth CV = soft-tissue movement of skin markers (WARN). The first
+    version used CV alone and flagged 87/102 Driveline throws; see README "Decisions".
+- unlabeled trajectories left in the file are recorded (info only)
 - the source's own status code, when it has one
 Each trial gets PASS / WARN / FAIL with the reasons spelled out.
 """
@@ -34,16 +36,21 @@ def spike_count(xyz: np.ndarray, fs: float, limit: float) -> int:
     return int(np.nansum(v > limit))
 
 
-def rigid_cv_pct(trial: Trial, w: slice) -> float:
+PELVIS_PAIRS = [("LASI", "RASI"), ("LPSI", "RPSI"), ("LASI", "LPSI"), ("RASI", "RPSI")]
+
+
+def rigid_stats(trial: Trial, w: slice) -> tuple[float, float]:
+    """(max CV %, max frame-to-frame jump % of mean) over the pelvis marker pairs."""
     m = trial.markers
-    pairs = [("LASI", "RASI"), ("LPSI", "RPSI"), ("LASI", "LPSI"), ("RASI", "RPSI")]
-    cvs = []
-    for a, b in pairs:
+    cvs, jumps = [], []
+    for a, b in PELVIS_PAIRS:
         d = np.linalg.norm(m[a][w] - m[b][w], axis=1)
-        d = d[~np.isnan(d)]
-        if len(d) > 10 and np.mean(d) > 0:
-            cvs.append(100 * np.std(d) / np.mean(d))
-    return float(max(cvs)) if cvs else float("nan")
+        ok = ~np.isnan(d)
+        if ok.sum() > 10 and np.nanmean(d) > 0:
+            mu = np.nanmean(d)
+            cvs.append(100 * np.nanstd(d) / mu)
+            jumps.append(100 * np.nanmax(np.abs(np.diff(d))) / mu)
+    return (float(max(cvs)) if cvs else float("nan"), float(max(jumps)) if jumps else float("nan"))
 
 
 def check(trial: Trial, cfg: dict) -> tuple[dict, list[dict]]:
@@ -56,11 +63,12 @@ def check(trial: Trial, cfg: dict) -> tuple[dict, list[dict]]:
         present = xyz is not None and not np.isnan(xyz[:, 0]).all()
         seg = xyz[w] if present else None
         miss = float(100 * np.isnan(seg[:, 0]).mean()) if present else 100.0
-        gap_ms = 1000 * longest_gap(seg[:, 0]) / fs if present else float("inf")
+        gap_ms = 1000 * longest_gap(seg[:, 0]) / fs if present else float("nan")
         limit = q["spike_speed_m_s"]["hand" if "HAND" in name else "ball" if name == "BALL" else "default"]
         spikes = spike_count(seg, fs, limit) if present else 0
         marker_rows.append({"trial_id": trial.trial_id, "marker": name, "present": present,
-                            "missing_pct": round(miss, 2), "longest_gap_ms": round(gap_ms, 1),
+                            "missing_pct": round(miss, 2),
+                            "longest_gap_ms": None if np.isnan(gap_ms) else round(gap_ms, 1),
                             "spikes": spikes})
         if name == "BALL":
             continue
@@ -73,13 +81,13 @@ def check(trial: Trial, cfg: dict) -> tuple[dict, list[dict]]:
         if spikes:
             warn.append(f"{name} {spikes} spike(s)")
 
-    cv = rigid_cv_pct(trial, w)
-    if cv > q["pelvis_rigid_cv_pct"]:
-        fail.append(f"pelvis rigid CV {cv:.1f}% (label swap?)")
+    cv, jump = rigid_stats(trial, w)
+    if jump > q["pelvis_jump_pct"]:
+        fail.append(f"pelvis label swap (distance jump {jump:.0f}%)")
+    elif cv > q["pelvis_rigid_cv_pct"]:
+        warn.append(f"pelvis soft-tissue movement (CV {cv:.1f}%)")
     if trial.n_frames < q["min_frames"]:
         fail.append(f"only {trial.n_frames} frames")
-    if trial.meta.get("n_unlabeled", 0):
-        warn.append(f"{trial.meta['n_unlabeled']} unlabeled trajectories")
     code = trial.meta.get("status_code")
     if code in STATIC_CODES:
         fail.append(f"static trial (source code {code})")
@@ -87,6 +95,6 @@ def check(trial: Trial, cfg: dict) -> tuple[dict, list[dict]]:
         warn.append(f"source status code {code}")
     status = "FAIL" if fail else ("WARN" if warn else "PASS")
     summary = {"trial_id": trial.trial_id, "qa_status": status, "qa_reasons": "; ".join(fail + warn),
-               "pelvis_rigid_cv_pct": round(cv, 2), "window_frames": w.stop - w.start,
+               "pelvis_rigid_cv_pct": round(cv, 2), "pelvis_jump_pct": round(jump, 1), "window_frames": w.stop - w.start,
                "n_unlabeled": trial.meta.get("n_unlabeled", 0)}
     return summary, marker_rows

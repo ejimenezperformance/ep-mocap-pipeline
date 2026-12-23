@@ -1,0 +1,5 @@
+source,group,cutoff_hz
+driveline,body,27.0
+driveline,hand,30.0
+ozkaya,body,14.0
+ozkaya,hand,16.0

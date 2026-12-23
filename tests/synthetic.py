@@ -77,6 +77,6 @@ def synth_config(tmp_glob):
         "canonical_required": ["LASI", "RASI", "LPSI", "RPSI", "C7", "LSHO", "RSHO", "LHAND", "RHAND",
                                "LHEEL", "RHEEL", "LTOE", "RTOE"],
         "qa": {"max_missing_pct_required": 10, "max_gap_ms": 50,
-               "spike_speed_m_s": {"default": 15, "hand": 45, "ball": 60}, "pelvis_rigid_cv_pct": 5,
+               "spike_speed_m_s": {"default": 15, "hand": 45, "ball": 60}, "pelvis_rigid_cv_pct": 5, "pelvis_jump_pct": 15,
                "min_frames": 100},
     }

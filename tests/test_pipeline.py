@@ -75,7 +75,7 @@ def test_qa_catches_label_swap_gap_and_spike(tmp_path, monkeypatch):
     m["LASI"][150:], m["LPSI"][150:] = b[150:], a[150:]     # label swap mid-trial
     t = _read(tmp_path, m)
     s, _ = qa.check(t, synth_config(""))
-    assert s["qa_status"] == "FAIL" and "rigid" in s["qa_reasons"]
+    assert s["qa_status"] == "FAIL" and "label swap" in s["qa_reasons"]
 
     m = throw()
     m["C7"][100:130] = np.nan                                 # 30 frames = 125 ms gap
@@ -121,3 +121,31 @@ def test_release_offset_learned_out_of_sample():
                          "status_code": "O"})
     off, res = calibrate_release(pd.DataFrame(rows), pd.DataFrame(meta))
     assert abs(off - 12) < 1.5 and res["S2_abs_error_ms_median"] < 3
+
+
+def test_soft_tissue_wobble_warns_but_does_not_fail(tmp_path, monkeypatch):
+    """Smooth ASIS movement (skin artifact) must WARN, not FAIL like a label swap."""
+    import ep_mocap.ingest as ing
+    monkeypatch.setattr(ing, "parse_name", lambda p, s: {"subject": "A01", "trial_key": "k"})
+    m = throw()
+    wobble = 0.03 * np.sin(np.linspace(0, 6 * np.pi, len(m["LASI"])))    # +-3 cm, smooth
+    m["LASI"][:, 1] += wobble
+    t = _read(tmp_path, m)
+    s, _ = qa.check(t, synth_config(""))
+    assert s["qa_status"] == "WARN" and "soft-tissue" in s["qa_reasons"], s
+
+
+def test_rear_foot_off_and_plate_unload():
+    fs = 200.0
+    n = 400
+    z = np.full(n, 0.05)
+    z[150:250] = 0.05 + 0.5 * np.sin(np.linspace(0, np.pi, 100))          # rear foot lifts at frame 150
+    m = {"RHEEL": np.column_stack([np.zeros(n), np.zeros(n), z]),
+         "RTOE": np.column_stack([np.zeros(n), np.zeros(n), z])}
+    fo = ev.foot_off_frame(m, fs, start=100, before=300, rise=0.02)
+    assert fo is not None and abs(fo - 152) <= 3
+
+    class T:
+        analog_rate = 1000.0
+        analog = {"Fz2": np.r_[np.full(760, -350.0), np.zeros(1240)], "Fz1": np.full(2000, -200.0)}
+    assert abs(ev.plate_unload_time(T, 0.5, 1.5) - 0.760) < 0.002

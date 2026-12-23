@@ -1,0 +1,39 @@
+{
+  "n_files": 1002,
+  "qa_status": {
+    "PASS": 800,
+    "WARN": 135,
+    "FAIL": 67
+  },
+  "cutoffs_hz": {
+    "driveline/body": 27.0,
+    "driveline/hand": 30.0,
+    "ozkaya/body": 14.0,
+    "ozkaya/hand": 16.0
+  },
+  "release_validation": {
+    "offset_ms_learned_on_S1": -30.0,
+    "n_train": 424,
+    "n_test_S2": 440,
+    "S2_abs_error_ms_median": 5.0,
+    "S2_abs_error_ms_p90": 15.0,
+    "S2_bias_ms": 5.7,
+    "S2_within_10ms_pct": 78.6,
+    "ball_vs_vicon_n": 863,
+    "ball_vs_vicon_abs_error_ms_median": 5.0
+  },
+  "foot_off_validation_vs_force_plates": {
+    "n_all": 500,
+    "raw_bias_ms_all": 48.7,
+    "raw_abs_error_ms_median_all": 39.0,
+    "offset_ms_learned_on_S1": 31.0,
+    "n_test_S2": 138,
+    "S2_abs_error_ms_median": 33.0,
+    "S2_abs_error_ms_p90": 64.3,
+    "S2_within_25ms_pct": 36.2
+  },
+  "release_offset_ms_by_source": {
+    "ozkaya": -29.999954700470013,
+    "driveline": 0
+  }
+}

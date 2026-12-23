@@ -1,0 +1,3 @@
+metric,published_mean,published_sd,ours_mean,ours_sd,n_pitchers,diff_in_published_sd
+peak_pelvis_av_dps,733,104,695.5,126.0,15,-0.36
+peak_trunk_av_dps,966,96,1027.0,132.1,15,0.64

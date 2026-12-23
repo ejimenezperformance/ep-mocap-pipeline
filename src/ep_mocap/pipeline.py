@@ -83,17 +83,27 @@ def process_trial(t: Trial, cutoffs: dict, cfg: dict) -> tuple[dict, dict[str, n
     pk = ev.peak_hand_frame(m, "R", t.rate)
     fc = ev.foot_contact_frame(m, t.rate, pk, cfg["events"]["foot_contact_height_m"],
                                cfg["events"]["foot_contact_speed_m_s"])
+    start = int(round(t.events["start"] * t.rate)) if "start" in t.events else 0
+    fo = ev.foot_off_frame(m, t.rate, start, pk, cfg["events"]["foot_off_rise_m"])
     row = {"trial_id": t.trial_id, "throw_side": side, "peak_hand_frame": pk,
+           "fo_frame_markers": fo, "t_fo_markers_s": None if fo is None else fo / t.rate,
+           "start_frame": start if "start" in t.events else None,
            "t_peak_hand_s": pk / t.rate, "fc_frame_markers": fc,
            "t_fc_markers_s": None if fc is None else fc / t.rate,
            "t_release_vicon_s": t.events.get("release"), "t_start_s": t.events.get("start")}
     if t.events.get("start") is not None and t.events.get("release") is not None:
-        row["t_fc_plate_s"] = ev.plate_contact_time(t, t.events["start"], t.events["release"])
+        row["t_fo_plate_s"] = ev.plate_unload_time(t, t.events["start"], t.events["release"])
     if "BALL" in m and not np.isnan(m["BALL"][:, 0]).all():
+        # The ball marker is lost within a few frames of release, so release = onset of
+        # ball-hand separation (> 1 cm above the pre-release baseline), searched from
+        # 150 ms before peak hand speed; if it never shows, the last frame the ball is seen.
         d = np.linalg.norm(m["BALL"] - m["RHAND"], axis=1)
-        base = np.nanmedian(d[max(pk - 40, 0):pk]) if pk > 5 else np.nan
-        after = np.flatnonzero((d > base + 0.10) & (np.arange(len(d)) > pk - int(0.05 * t.rate)))
-        row["t_release_ball_s"] = after[0] / t.rate if len(after) else None
+        lo = max(pk - int(0.15 * t.rate), 1)
+        base = np.nanmedian(d[max(lo - int(0.1 * t.rate), 0):lo])
+        idx = np.arange(len(d))
+        on = np.flatnonzero((d > base + 0.01) & (idx >= lo) & (idx <= pk + int(0.1 * t.rate)))
+        seen = np.flatnonzero(~np.isnan(d) & (idx >= lo) & (idx <= pk + int(0.1 * t.rate)))
+        row["t_release_ball_s"] = (on[0] if len(on) else seen[-1]) / t.rate if (len(on) or len(seen)) else None
     return row, m
 
 
@@ -117,14 +127,21 @@ def calibrate_release(ev_df: pd.DataFrame, meta: pd.DataFrame) -> tuple[float, d
     return off, res
 
 
-def validate_fc(ev_df: pd.DataFrame, meta: pd.DataFrame) -> dict:
+def validate_foot_off(ev_df: pd.DataFrame, meta: pd.DataFrame) -> dict:
+    """Marker-based rear-foot off vs force-plate unloading (independent sensor)."""
     d = ev_df.merge(meta[["trial_id", "source", "qa_status", "status_code"]], on="trial_id")
     d = d[(d.source == "ozkaya") & (d.qa_status != "FAIL") & ~d.status_code.isin(["F", "P", "L"])]
-    d = d.dropna(subset=["t_fc_markers_s", "t_fc_plate_s"])
-    e = 1000 * (d.t_fc_markers_s - d.t_fc_plate_s)
-    return {"n": int(len(e)), "abs_error_ms_median": round(float(e.abs().median()), 1),
-            "abs_error_ms_p90": round(float(e.abs().quantile(0.9)), 1), "bias_ms": round(float(e.mean()), 1),
-            "within_25ms_pct": round(float(100 * (e.abs() <= 25).mean()), 1)}
+    d = d.dropna(subset=["t_fo_markers_s", "t_fo_plate_s"])
+    d = d.merge(meta[["trial_id", "subject"]], on="trial_id")
+    d["err"] = 1000 * (d.t_fo_markers_s - d.t_fo_plate_s)
+    off = float(d.loc[d.subject == "S1", "err"].median())          # learned on S1
+    e = d.loc[d.subject == "S2", "err"] - off                       # tested on S2
+    return {"n_all": int(len(d)), "raw_bias_ms_all": round(float(d.err.mean()), 1),
+            "raw_abs_error_ms_median_all": round(float(d.err.abs().median()), 1),
+            "offset_ms_learned_on_S1": round(off, 1), "n_test_S2": int(len(e)),
+            "S2_abs_error_ms_median": round(float(e.abs().median()), 1),
+            "S2_abs_error_ms_p90": round(float(e.abs().quantile(0.9)), 1),
+            "S2_within_25ms_pct": round(float(100 * (e.abs() <= 25).mean()), 1)}
 
 
 def run(write: bool = True) -> dict:
@@ -147,16 +164,24 @@ def run(write: bool = True) -> dict:
         processed[t.trial_id] = (t, m)
     ev_df = pd.DataFrame(ev_rows)
     off_ms, rel_val = calibrate_release(ev_df, meta)
-    fc_val = validate_fc(ev_df, meta)
+    fo_val = validate_foot_off(ev_df, meta)
+    src_of = meta.set_index("trial_id")["source"]
+    offsets = {"ozkaya": off_ms, **cfg["events"]["release_offset_by_source"]}
 
     poi_rows, ts = [], []
     for r in ev_df.itertuples():
         t, m = processed[r.trial_id]
-        br = int(round(r.peak_hand_frame + off_ms / 1000 * t.rate))
+        br = int(round(r.peak_hand_frame + offsets[t.source] / 1000 * t.rate))
         br = min(max(br, 0), t.n_frames - 1)
-        fc = None if pd.isna(r.fc_frame_markers) else int(r.fc_frame_markers)
+        # window start: lead-foot contact where the lead foot strides (Driveline);
+        # movement start where it stays planted (Ozkaya)
+        if t.source == "ozkaya" and not pd.isna(r.start_frame):
+            w0, w0_name = int(r.start_frame), "movement_start"
+        else:
+            w0 = None if pd.isna(r.fc_frame_markers) else int(r.fc_frame_markers)
+            w0_name = "lead_foot_contact"
         sig = mt.signals(m, t.rate)
-        poi_rows.append({"trial_id": r.trial_id, **mt.poi(sig, t.rate, fc, br)})
+        poi_rows.append({"trial_id": r.trial_id, "window_start_event": w0_name, **mt.poi(sig, t.rate, w0, br)})
         frame = pd.DataFrame({"trial_id": t.trial_id, "source": t.source, "subject": t.subject,
                               "frame": np.arange(t.n_frames), "t_s": t.time.round(5)})
         for n, x in m.items():
@@ -170,7 +195,8 @@ def run(write: bool = True) -> dict:
     trials_tbl = meta.merge(ev_df, on="trial_id", how="left").merge(poi, on="trial_id", how="left")
     results = {"n_files": int(len(qa_trials)), "qa_status": qa_trials.qa_status.value_counts().to_dict(),
                "cutoffs_hz": {f"{a}/{b}": c for (a, b), c in cutoffs.items()},
-               "release_validation": rel_val, "foot_contact_validation": fc_val}
+               "release_validation": rel_val, "foot_off_validation_vs_force_plates": fo_val,
+               "release_offset_ms_by_source": offsets}
     if write:
         trials_tbl.to_parquet(PROC / "trials.parquet", index=False)
         qa_markers.to_parquet(PROC / "qa_markers.parquet", index=False)

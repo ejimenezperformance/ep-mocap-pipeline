@@ -9,8 +9,12 @@ references where a source has them (Vicon release event, force plates).
 - lead-foot contact: after the lead foot's highest point, the first frame where its
   lowest marker returns to within `foot_contact_height_m` of its landing height and its
   vertical speed is low
-- force-plate contact (Ozkaya only): onset of vertical force on the plate the lead foot
-  lands on
+- rear-foot off: first frame after movement start where the rear foot rises
+  `foot_off_rise_m` above its standing height while moving up
+- force-plate foot-off (Ozkaya only): the plate that is loaded at movement start and
+  unloads before release; validates the marker-based foot-off with an independent sensor.
+  (In Ozkaya's task the lead foot never leaves the ground, so lead-foot contact does not
+  exist there; the rear foot lifts and is the event both sensors see.)
 """
 from __future__ import annotations
 
@@ -85,5 +89,36 @@ def plate_contact_time(trial: Trial, t_lo: float, t_hi: float, threshold_n: floa
         on = np.flatnonzero(f[a:b] > threshold_n)
         if len(on):
             t = (a + on[0]) / fs
+            best = t if best is None else min(best, t)
+    return best
+
+
+def foot_off_frame(m: dict[str, np.ndarray], fs: float, start: int, before: int, rise: float = 0.02) -> int | None:
+    """Rear foot = R after mirroring (right-handed convention)."""
+    foot = np.nanmin(np.stack([m["RHEEL"][:, 2], m["RTOE"][:, 2]]), axis=0)
+    if np.isnan(foot[start:before]).all():
+        return None
+    stand = np.nanmedian(foot[max(start - int(0.1 * fs), 0):start + 1])
+    vz = np.gradient(foot) * fs
+    for i in range(start, before):
+        if foot[i] > stand + rise and vz[i] > 0:
+            return i
+    return None
+
+
+def plate_unload_time(trial: Trial, t_lo: float, t_hi: float, threshold_n: float = 20.0) -> float | None:
+    """Time (s) the plate loaded at movement start drops below threshold before release."""
+    if not trial.analog or trial.analog_rate is None:
+        return None
+    fs = trial.analog_rate
+    a, b = int(t_lo * fs), int(t_hi * fs)
+    best = None
+    for fz in trial.analog.values():
+        f = np.abs(fz)
+        if a >= len(f) or f[a] < 5 * threshold_n:
+            continue
+        off = np.flatnonzero(f[a:b] < threshold_n)
+        if len(off):
+            t = (a + off[0]) / fs
             best = t if best is None else min(best, t)
     return best
