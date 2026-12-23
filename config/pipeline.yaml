@@ -1,0 +1,80 @@
+# EP Mocap Pipeline - one config for every stage.
+# Each capture system gets a marker map from its own labels to one canonical set,
+# so everything downstream is system-agnostic.
+
+sources:
+  driveline:
+    system: OptiTrack Motive
+    license: CC BY 4.0
+    glob: data/raw/driveline/*/*motion*.c3d
+    label_prefix: "Skeleton2_"
+    markers:
+      LASI: LASI
+      RASI: RASI
+      LPSI: LPSI
+      RPSI: RPSI
+      C7: C7
+      STRN: STRN
+      LSHO: LSHO
+      RSHO: RSHO
+      LHAND: LFIN
+      RHAND: RFIN
+      LHEEL: LHEE
+      RHEEL: RHEE
+      LTOE: LTOE
+      RTOE: RTOE
+  ozkaya:
+    system: Vicon Nexus
+    license: CC0
+    glob: data/raw/ozkaya/c3d/S*/*/*_*DP_*.c3d
+    label_prefix: ""
+    markers:
+      LASI: LASI
+      RASI: RASI
+      LPSI: LPSI
+      RPSI: RPSI
+      C7: C7
+      STRN: STRN
+      LSHO: LSHO
+      RSHO: RSHO
+      LHAND: L3MC
+      RHAND: R3MC
+      LHEEL: LHEL
+      RHEEL: RHEL
+      LTOE: LFM2
+      RTOE: RFM2
+      BALL: Ball
+    # Vicon event labels do NOT match their meaning in this dataset; per the data
+    # descriptor the three events are start, ball release and end. Map by time order.
+    event_order: [start, release, end]
+
+canonical_required: [LASI, RASI, LPSI, RPSI, C7, LSHO, RSHO, LHAND, RHAND, LHEEL, RHEEL, LTOE, RTOE]
+
+qa:
+  max_missing_pct_required: 10      # % of frames in the analysis window, per required marker
+  max_gap_ms: 50                    # longest fillable gap
+  spike_speed_m_s:                  # frame-to-frame speed above this = spike
+    default: 15
+    hand: 45
+    ball: 60
+  pelvis_rigid_cv_pct: 5            # CV of inter-ASIS / ASIS-PSIS distances; above = label swap/mislabel
+  min_frames: 100
+
+signal:
+  gap_fill_max_ms: 50               # cubic spline fill only for gaps up to this
+  butter_order: 4                   # applied forward-backward (zero lag)
+  cutoff_search_hz: [4, 30]         # Winter residual analysis search range
+  cutoff_fallback_hz: 15
+
+events:
+  foot_contact_height_m: 0.06       # lead heel or toe within this of its standing height
+  foot_contact_speed_m_s: 0.5
+  release_offset_ms: null           # learned on Ozkaya S1, applied out of sample (S2, Driveline)
+
+storage:
+  parquet_dir: data/processed
+  duckdb_path: data/processed/mocap.duckdb
+  bigquery:
+    dataset: ep_mocap
+    partition_field: source
+    cluster_fields: [trial_id]
