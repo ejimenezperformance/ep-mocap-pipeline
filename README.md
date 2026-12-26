@@ -83,6 +83,8 @@ Orchestration: Airflow DAG (dags/). Runtime: Dockerfile. CI: GitHub Actions (tes
 
 **Loaded to a live BigQuery project (2026-12-26).** All three tables (`trials`, `qa_markers`, `timeseries`, 778,375 frames) loaded with `python -m ep_mocap.load_bigquery --project <id>`. A check query on `ep_mocap.trials` returned the same QA counts as the local run (Driveline 34 FAIL / 6 PASS / 62 WARN; Ozkaya 33 FAIL / 794 PASS / 73 WARN), and scanned 14 KB.
 
+![BigQuery check query: QA counts by source](figures/bigquery_verification.png)
+
 **Tests** (`tests/`, 15). Synthetic throws are written as real C3D files with known answers in both directions:
 - units (m/mm) and vertical axis (Y-up/Z-up) are standardized;
 - gap filling and filtering behave as expected;
