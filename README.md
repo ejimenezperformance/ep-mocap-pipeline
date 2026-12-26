@@ -81,6 +81,8 @@ Orchestration: Airflow DAG (dags/). Runtime: Dockerfile. CI: GitHub Actions (tes
 
 **BigQuery design.** The time series are partitioned by an integer range on `source_id` and clustered by `trial_id`, so querying one trial scans one partition instead of the full table. Schemas are generated from the Parquet files, so the warehouse always matches the code.
 
+**Loaded to a live BigQuery project (2026-12-26).** All three tables (`trials`, `qa_markers`, `timeseries`, 778,375 frames) loaded with `python -m ep_mocap.load_bigquery --project <id>`. A check query on `ep_mocap.trials` returned the same QA counts as the local run (Driveline 34 FAIL / 6 PASS / 62 WARN; Ozkaya 33 FAIL / 794 PASS / 73 WARN), and scanned 14 KB.
+
 **Tests** (`tests/`, 15). Synthetic throws are written as real C3D files with known answers in both directions:
 - units (m/mm) and vertical axis (Y-up/Z-up) are standardized;
 - gap filling and filtering behave as expected;
@@ -106,7 +108,7 @@ python -m pytest tests -q
 - **Release offset.** The offset is learned on Ozkaya S1 and not applied to Driveline (different population).
 
 ## Limitations
-- **BigQuery** loading is implemented and its plan validated (`--dry-run`), but not run against a live project here. Set `EP_GCP_PROJECT` in Airflow to enable it.
+- **BigQuery** was loaded and checked from a local run, not from the Airflow DAG; set `EP_GCP_PROJECT` in Airflow to run that step on schedule.
 - **Docker** builds in CI. It was not built in the development environment.
 - **Driveline cutoffs** from residual analysis reached the top of the search range (30 Hz). The sensitivity table shows which metrics this affects.
 - **Marker-only metrics.** Pelvis and trunk rotation come from ASIS and shoulder lines, not a full segment model. That is enough for timing and peak velocities, and agrees with the published values within 1 SD.
@@ -144,7 +146,7 @@ python -m pytest tests -q
 - 15 pruebas con datos sintéticos de respuesta conocida.
 
 ## Limitaciones
-- La carga a BigQuery está implementada y su plan validado, pero no se ejecutó contra un proyecto real.
+- La carga a BigQuery ya se probó en un proyecto real (26 de diciembre de 2026): las tres tablas cargaron y la consulta de control dio los mismos conteos de calidad. Se corrió desde la computadora, no desde el DAG de Airflow.
 - Docker se construye en el CI.
 - De Ozkaya solo se usaron 2 de los 7 sujetos.
 
